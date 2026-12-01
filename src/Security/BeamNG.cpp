@@ -268,11 +268,22 @@ void LegitimacyCheck() {
     std::ifstream libraryFolders(libraryFoldersPath);
     auto root = tyti::vdf::read(libraryFolders);
     for (auto folderInfo : root.childs) {
-        if ((folderInfo.second->childs["apps"]->attribs).contains("284160") && std::filesystem::exists(folderInfo.second->attribs["path"] + "/steamapps/common/BeamNG.drive/integrity.json")){
-            GameDir = folderInfo.second->attribs["path"] + "/steamapps/common/BeamNG.drive/";
-            break;
+        if ((folderInfo.second->childs["apps"]->attribs).contains("284160")) {
+            auto folderPath = folderInfo.second->attribs["path"];
+
+            // With Steam installed through Snap, libraries on other drives can go through /var/lib/snapd/hostfs
+            // (e.g. /var/lib/snapd/hostfs/run/media/...), which is inaccessible from non-Snap programs, so we
+            // strip it from the folder path.
+            std::string snapPrefix = "/var/lib/snapd/hostfs";
+            if (folderPath.starts_with(snapPrefix)) folderPath.erase(0, snapPrefix.size());
+
+            if (std::filesystem::exists(folderPath + "/steamapps/common/BeamNG.drive/integrity.json")) {
+                GameDir = folderPath + "/steamapps/common/BeamNG.drive/";
+                break;
+            }
         }
     }
+
     if (GameDir.empty()) {
         error("The game directory was not found.");
         return;
