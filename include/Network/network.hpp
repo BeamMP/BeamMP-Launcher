@@ -7,7 +7,11 @@
 
 #pragma once
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <string_view>
+
+#include <BeamMP/Packets.h>
 
 #ifdef __linux__
 #include "linuxfixes.h"
@@ -41,16 +45,26 @@ extern std::string PrivateKey;
 extern std::string magic;
 int KillSocket(uint64_t Dead);
 void UUl(const std::string& R);
-void UDPSend(std::string Data);
 bool CheckBytes(int32_t Bytes, int32_t Expected = -1);
 void GameSend(std::string_view Data);
-void SendLarge(std::string Data);
+// Reads one raw TCP frame; empty on failure.
 std::string TCPRcv(uint64_t Sock);
+// Reads and decodes one packet; nullptr on failure. Kick packets update UlStatus.
+std::unique_ptr<BeamMP::Packet> TCPRcvPacket(uint64_t Sock);
 void SyncResources(uint64_t TCPSock);
 std::string GetAddr(const std::string& IP);
-void ServerParser(std::string_view Data);
+void ServerParser(const BeamMP::Packet& Packet);
 std::string Login(const std::string& fields);
+// Sends one raw TCP frame (4-byte size header + data).
 void TCPSend(const std::string& Data, uint64_t Sock);
+void TCPSendPacket(const BeamMP::Packet& Packet, uint64_t Sock);
+void UDPSendPacket(const BeamMP::Packet& Packet);
+// Sends over TCP, compressed when larger than the compression threshold.
+void SendLargePacket(const BeamMP::Packet& Packet);
+// [code][payload], wrapped in a CompressedPacket if Compress and large enough.
+std::string EncodeForServer(const BeamMP::Packet& Packet, bool Compress);
+// Decodes server data, transparently unwrapping a CompressedPacket.
+std::unique_ptr<BeamMP::Packet> DecodeFromServer(std::string_view Data);
 void TCPClientMain(const std::string& IP, int Port);
 void UDPClientMain(const std::string& IP, int Port);
 void TCPGameServer(const std::string& IP, int Port);

@@ -5,6 +5,7 @@
 */
 
 #include "Network/network.hpp"
+#include <BeamMP/Legacy.h>
 #include "Utils.h"
 #include <memory>
 #include <zlib.h>
@@ -64,38 +65,45 @@ void GameSend(std::string_view Data) {
     }
 }
 
+// Sends a packet to the server over the transport its type prefers. These
+// are the old first-character rules ('O'/'T' -> compressed TCP, 'N', 'W',
+// 'Y', 'V', 'E', 'C', 't' -> TCP, the rest -> UDP), now packet properties.
+void SendToServer(const BeamMP::Packet& Packet, bool Rel) {
+    if (Terminate)
+        return;
+    const auto EncodedSize = BeamMP::encode(Packet).size();
+    const bool Ack = Packet.isBulk();
+    if (Packet.channel() == BeamMP::Channel::Reliable)
+        Rel = true;
+    if (compressBound(EncodedSize) > 1024)
+        Rel = true;
+    if (Ack || Rel) {
+        if (Ack || EncodedSize > 1000)
+            SendLargePacket(Packet);
+        else
+            TCPSendPacket(Packet, TCPSock);
+    } else
+        UDPSendPacket(Packet);
+    if (EncodedSize > 1000) {
+        debug("(Launcher->Server) Bytes sent: " + std::to_string(EncodedSize) + " : " + std::string(Packet.name()));
+    }
+}
+
+// Game -> server. The game still speaks the legacy text protocol; each
+// message is converted to its typed packet here.
 void ServerSend(std::string Data, bool Rel) {
     if (Terminate || Data.empty())
         return;
     if (Data.find("Zp") != std::string::npos && Data.size() > 500) {
         abort();
     }
-    char C = 0;
-    bool Ack = false;
-    int DLen = int(Data.length());
-    if (DLen > 3)
-        C = Data.at(0);
-    if (C == 'O' || C == 'T')
-        Ack = true;
-    if (C == 'N' || C == 'W' || C == 'Y' || C == 'V' || C == 'E' || C == 'C' || C == 't')
-        Rel = true;
-    if (compressBound(Data.size()) > 1024)
-        Rel = true;
-    if (Ack || Rel) {
-        if (Ack || DLen > 1000)
-            SendLarge(Data);
-        else
-            TCPSend(Data, TCPSock);
-    } else
-        UDPSend(Data);
-
-    if (DLen > 1000) {
-        debug("(Launcher->Server) Bytes sent: " + std::to_string(Data.length()) + " : "
-            + Data.substr(0, 10)
-            + Data.substr(Data.length() - 10));
-    } else if (C == 'Z') {
-        // debug("(Game->Launcher) : " + Data);
+    auto Packet = BeamMP::Legacy::fromGame(Data);
+    if (!Packet) {
+        // the server ignored these before, so nothing changes by dropping them here
+        debug("(Game->Launcher) Dropping message the server does not handle: " + Data.substr(0, 20));
+        return;
     }
+    SendToServer(*Packet, Rel);
 }
 
 void NetReset() {
@@ -173,41 +181,38 @@ SOCKET SetupListener() {
 }
 void AutoPing() {
     while (!Terminate) {
-        ServerSend("p", false);
+        SendToServer(BeamMP::PingPacket(), false);
         PingStart = std::chrono::high_resolution_clock::now();
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 }
 int ClientID = -1;
-void ParserAsync(std::string_view Data) {
-    if (Data.empty())
-        return;
-    char Code = Data.at(0), SubCode = 0;
-    if (Data.length() > 1)
-        SubCode = Data.at(1);
-    switch (Code) {
-    case 'p':
+// Server -> game. Packets the launcher needs are handled here; the rest is
+// converted back to the exact legacy text the game expects.
+void ParserAsync(const BeamMP::Packet& Packet) {
+    if (dynamic_cast<const BeamMP::PingPacket*>(&Packet)) {
         PingEnd = std::chrono::high_resolution_clock::now();
         if (PingStart > PingEnd)
             ping = 0;
         else
             ping = int(std::chrono::duration_cast<std::chrono::milliseconds>(PingEnd - PingStart).count());
         return;
-    case 'M':
-        MStatus = Data;
+    }
+    if (dynamic_cast<const BeamMP::MapNamePacket*>(&Packet)) {
+        MStatus = Packet.toLegacy();
         UlStatus = "Uldone";
         return;
-    case 'U':
-        magic = Data.substr(1);
-        return;
-    default:
-        break;
     }
-    GameSend(Data);
+    if (const auto* Magic = dynamic_cast<const BeamMP::UDPMagicPacket*>(&Packet)) {
+        magic = Magic->text();
+        return;
+    }
+    GameSend(Packet.toLegacy());
 }
-void ServerParser(std::string_view Data) {
-    ParserAsync(Data);
+void ServerParser(const BeamMP::Packet& Packet) {
+    ParserAsync(Packet);
 }
+
 void NetMain(const std::string& IP, int Port) {
     std::thread Ping(AutoPing);
     Ping.detach();

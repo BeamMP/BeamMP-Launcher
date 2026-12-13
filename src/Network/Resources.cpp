@@ -66,60 +66,62 @@ void Abord() {
 }
 
 std::string Auth(SOCKET Sock) {
-    TCPSend("VC" + GetVer(), Sock);
+    TCPSendPacket(BeamMP::ClientVersionPacket(GetVer()), Sock);
 
-    auto Res = TCPRcv(Sock);
+    auto Res = TCPRcvPacket(Sock);
 
-    if (Res.empty() || Res[0] == 'E' || Res[0] == 'K') {
+    if (!Res || dynamic_cast<const BeamMP::KickPacket*>(Res.get())) {
         Abord();
         CoreSend("L");
         return "";
     }
 
-    TCPSend(PublicKey, Sock);
+    TCPSendPacket(BeamMP::AuthKeyPacket(PublicKey), Sock);
     if (Terminate) {
         CoreSend("L");
         return "";
     }
 
-    Res = TCPRcv(Sock);
-    if (Res.empty() || Res[0] != 'P') {
+    Res = TCPRcvPacket(Sock);
+    const auto* PlayerId = dynamic_cast<const BeamMP::PlayerIdPacket*>(Res.get());
+    if (!PlayerId) {
         Abord();
         CoreSend("L");
         return "";
     }
 
-    Res = Res.substr(1);
-    if (Res.find_first_not_of("0123456789") == std::string::npos) {
-        ClientID = std::stoi(Res);
+    if (PlayerId->playerId() >= 0) {
+        ClientID = PlayerId->playerId();
     } else {
         Abord();
         CoreSend("L");
         UUl("Authentication failed!");
         return "";
     }
-    TCPSend("SR", Sock);
+    TCPSendPacket(BeamMP::ResourceListRequestPacket(), Sock);
     if (Terminate) {
         CoreSend("L");
         return "";
     }
 
-    Res = TCPRcv(Sock);
+    Res = TCPRcvPacket(Sock);
 
-    if (Res[0] == 'E' || Res[0] == 'K') {
+    if (!Res || dynamic_cast<const BeamMP::KickPacket*>(Res.get())) {
         Abord();
         CoreSend("L");
         return "";
     }
 
-    if (Res.empty() || Res == "-") {
+    const auto* ResourceList = dynamic_cast<const BeamMP::ResourceListPacket*>(Res.get());
+    const std::string Mods = ResourceList ? ResourceList->text() : "";
+    if (Mods.empty() || Mods == "-") {
         info("Didn't Receive any mods...");
         CoreSend("L");
-        TCPSend("Done", Sock);
+        TCPSendPacket(BeamMP::ResourcesDonePacket(), Sock);
         info("Done!");
         return "";
     }
-    return Res;
+    return Mods;
 }
 
 void UpdateUl(bool D, const std::string& msg) {
@@ -399,7 +401,7 @@ void UpdateModUsage(const std::string& fileName) {
 void NewSyncResources(SOCKET Sock, const std::string& Mods, const std::vector<ModInfo> ModInfos) {
     if (ModInfos.empty()) {
         CoreSend("L");
-        TCPSend("Done", Sock);
+        TCPSendPacket(BeamMP::ResourcesDonePacket(), Sock);
         info("Done!");
         return;
     }
@@ -537,18 +539,19 @@ void NewSyncResources(SOCKET Sock, const std::string& Mods, const std::vector<Mo
         std::string FName = ModInfoIter->FileName;
         do {
             debug(beammp_wide("Loading file '") + Utils::ToWString(FName) + beammp_wide("' to '") + beammp_fs_string(PathToSaveTo) + beammp_wide("'"));
-            TCPSend("f" + ModInfoIter->FileName, Sock);
+            TCPSendPacket(BeamMP::FileRequestPacket(ModInfoIter->FileName), Sock);
 
-            std::string Data = TCPRcv(Sock);
-            if (Data == "CO" || Terminate) {
+            const auto Response = TCPRcvPacket(Sock);
+            const auto* FileResponse = dynamic_cast<const BeamMP::FileResponsePacket*>(Response.get());
+            if ((FileResponse && !FileResponse->available()) || Terminate) {
                 Terminate = true;
                 UUl("Server cannot find " + FName);
                 break;
             }
 
-            if (Data != "AG") {
+            if (!FileResponse) {
                 UUl("Received corrupted download confirmation, aborting download.");
-                debug("Corrupted download confirmation: " + Data);
+                debug("Corrupted download confirmation: " + (Response ? std::string(Response->name()) : std::string("<none>")));
                 Terminate = true;
                 break;
             }
@@ -606,7 +609,7 @@ void NewSyncResources(SOCKET Sock, const std::string& Mods, const std::vector<Mo
     }
 
     if (!Terminate) {
-        TCPSend("Done", Sock);
+        TCPSendPacket(BeamMP::ResourcesDonePacket(), Sock);
         info("Done!");
     } else {
         UlStatus = "Ulstart";
@@ -724,10 +727,11 @@ void SyncResources(SOCKET Sock) {
         std::string FName = PathToSaveTo.filename().string();
         do {
             debug("Loading file '" + FName + "' to '" + PathToSaveTo.string() + "'");
-            TCPSend("f" + *FN, Sock);
+            TCPSendPacket(BeamMP::FileRequestPacket(*FN), Sock);
 
-            std::string Data = TCPRcv(Sock);
-            if (Data == "CO" || Terminate) {
+            const auto Response = TCPRcvPacket(Sock);
+            const auto* FileResponse = dynamic_cast<const BeamMP::FileResponsePacket*>(Response.get());
+            if (!FileResponse || !FileResponse->available() || Terminate) {
                 Terminate = true;
                 UUl("Server cannot find " + FName);
                 break;
@@ -777,7 +781,7 @@ void SyncResources(SOCKET Sock) {
 
     KillSocket(DSock);
     if (!Terminate) {
-        TCPSend("Done", Sock);
+        TCPSendPacket(BeamMP::ResourcesDonePacket(), Sock);
         info("Done!");
     } else {
         UlStatus = "Ulstart";

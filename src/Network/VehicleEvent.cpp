@@ -133,24 +133,32 @@ std::string TCPRcv(SOCKET Sock) {
 
     std::string Ret(Data.data(), Header);
 
-    if (Ret.substr(0, 4) == "ABG:") {
-        auto substr = Ret.substr(4);
-        try {
-            auto res = DeComp(std::span<char>(substr.data(), substr.size()));
-            Ret = std::string(res.data(), res.size());
-        } catch (const std::runtime_error& err) {
-            // this happens e.g. when we're out of memory, or when we get incomplete data
-            error("Decompression failed");
-            return "";
-        }
-    }
+    // decompression now happens in DecodeFromServer (CompressedPacket)
 
 #ifdef DEBUG
     // debug("Parsing from server -> " + std::to_string(Ret.size()));
 #endif
-    if (Ret[0] == 'E' || Ret[0] == 'K')
-        UUl(Ret.substr(1));
     return Ret;
+}
+
+void TCPSendPacket(const BeamMP::Packet& Packet, uint64_t Sock) {
+    TCPSend(BeamMP::encode(Packet), Sock);
+}
+
+std::unique_ptr<BeamMP::Packet> TCPRcvPacket(SOCKET Sock) {
+    const std::string Frame = TCPRcv(Sock);
+    if (Frame.empty()) {
+        return nullptr;
+    }
+    auto Packet = DecodeFromServer(Frame);
+    if (!Packet) {
+        debug("(TCP) Ignoring undecodable packet from server (" + std::to_string(Frame.size()) + " bytes)");
+        return nullptr;
+    }
+    if (const auto* Kick = dynamic_cast<const BeamMP::KickPacket*>(Packet.get())) {
+        UUl(Kick->text());
+    }
+    return Packet;
 }
 
 void TCPClientMain(const std::string& IP, int Port) {
@@ -185,11 +193,14 @@ void TCPClientMain(const std::string& IP, int Port) {
     }
     info("Connected!");
 
-    char Code = 'C';
+    // 'M' selects the MPNet packet protocol (legacy launchers send 'C')
+    char Code = 'M';
     send(TCPSock, &Code, 1, 0);
     SyncResources(TCPSock);
     while (!Terminate) {
-        ServerParser(TCPRcv(TCPSock));
+        if (auto Packet = TCPRcvPacket(TCPSock)) {
+            ServerParser(*Packet);
+        }
     }
     GameSend("T");
     ////Game Send Terminate

@@ -25,6 +25,7 @@ Options options;
 }
 
 int main(int argc, const char** argv) try {
+    BeamMP::registerPackets();
 #if defined(_WIN32)
     system("cls");
 #elif defined(__linux__)
