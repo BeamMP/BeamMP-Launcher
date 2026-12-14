@@ -6,6 +6,7 @@
 
 
 #include "Network/network.hpp"
+#include <BeamMP/Version.h>
 #include <chrono>
 #include <iomanip>
 #include <ios>
@@ -66,7 +67,8 @@ void Abord() {
 }
 
 std::string Auth(SOCKET Sock) {
-    TCPSendPacket(BeamMP::ClientVersionPacket(GetVer()), Sock);
+    // the server checks the network protocol version, not the launcher version
+    TCPSendPacket(BeamMP::ClientVersionPacket(BeamMP::toString(BeamMP::kProtocolVersion)), Sock);
 
     auto Res = TCPRcvPacket(Sock);
 
