@@ -83,10 +83,10 @@ beammp_fs_string GetEN() {
 }
 
 std::string GetVer() {
-    return "2.8";
+    return "3.0";
 }
 std::string GetPatch() {
-    return ".1";
+    return ".0";
 }
 
 beammp_fs_string GetEP(const beammp_fs_char* P) {
