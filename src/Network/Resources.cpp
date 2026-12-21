@@ -70,9 +70,27 @@ std::string Auth(SOCKET Sock) {
     // the server checks the network protocol version, not the launcher version
     TCPSendPacket(BeamMP::ClientVersionPacket(BeamMP::toString(BeamMP::kProtocolVersion)), Sock);
 
-    auto Res = TCPRcvPacket(Sock);
-
-    if (!Res || dynamic_cast<const BeamMP::KickPacket*>(Res.get())) {
+    // A 3.0+ server always answers the version packet, with VersionAccepted or a Kick
+    // explaining why. Servers from before the packet protocol do not know the 'M'
+    // connection byte and close the connection without a reply.
+    const std::string Reply = TCPRcv(Sock);
+    if (Reply.empty()) {
+        error("The server closed the connection without answering the version check; it probably runs a BeamMP server older than 3.0");
+        UUl("This server runs an older BeamMP server version (before 3.0) and can't be joined with this launcher. Ask the server owner to update the server.");
+        Abord();
+        CoreSend("L");
+        return "";
+    }
+    auto Res = DecodeFromServer(Reply);
+    if (!Res) {
+        error("Could not read the server's answer to the version check (" + std::to_string(Reply.size()) + " bytes)");
+        UUl("The server's answer to the version check could not be read. The server and this launcher probably use incompatible BeamMP versions.");
+        Abord();
+        CoreSend("L");
+        return "";
+    }
+    if (const auto* Kick = dynamic_cast<const BeamMP::KickPacket*>(Res.get())) {
+        UUl(Kick->text()); // e.g. "Outdated launcher: this server requires network protocol ..."
         Abord();
         CoreSend("L");
         return "";
